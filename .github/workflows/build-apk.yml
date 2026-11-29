@@ -1016,7 +1016,46 @@ jobs:
           else
             echo "Secrets absents : signature provisoire (il faudra desinstaller l'ancienne app)"
           fi
-
+ # ---------- écran hors connexion ----------
+      - name: Écran hors connexion de l'app
+        run: |
+          P=android/app/src/main/assets
+          cat > $P/public/offline.html <<'MKEOF'
+          <!doctype html>
+          <html lang="fr"><head><meta charset="utf-8">
+          <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+          <title>MOUBARAK</title>
+          <style>
+          html,body{margin:0;height:100%;background:#0c5d3b;color:#fff;font-family:Roboto,Arial,sans-serif}
+          body{display:flex;flex-direction:column;align-items:center;justify-content:center;text-align:center;padding:24px;box-sizing:border-box}
+          .lg{width:104px;height:104px;border-radius:50%;background:#fff;color:#0c5d3b;font-size:62px;font-weight:800;display:flex;align-items:center;justify-content:center;box-shadow:0 10px 30px rgba(0,0,0,.3)}
+          h1{margin:22px 0 6px;font-size:26px;letter-spacing:2px}
+          p{margin:0 0 26px;opacity:.85;font-size:15px;line-height:1.45;max-width:300px}
+          .d{display:flex;gap:8px;margin-bottom:28px}
+          .d i{width:9px;height:9px;border-radius:50%;background:#fff;opacity:.3;animation:b 1.2s infinite}
+          .d i:nth-child(2){animation-delay:.2s}.d i:nth-child(3){animation-delay:.4s}
+          @keyframes b{0%,100%{opacity:.3}50%{opacity:1}}
+          button{border:0;border-radius:24px;background:#fff;color:#0c5d3b;font-size:16px;font-weight:700;padding:13px 34px}
+          </style></head><body>
+          <div class="lg">M</div><h1>MOUBARAK</h1>
+          <p>En attente de connexion. L’application s’ouvrira dès que le réseau revient.</p>
+          <div class="d"><i></i><i></i><i></i></div>
+          <button id="r">Réessayer</button>
+          <script>
+          var U="https://khm.khelcom-moubarak.workers.dev/",b=0;
+          function go(){if(b)return;b=1;fetch(U,{mode:"no-cors",cache:"no-store"}).then(function(){location.replace(U)}).catch(function(){b=0})}
+          document.getElementById("r").onclick=go;
+          window.addEventListener("online",go);
+          setInterval(go,4000);
+          </script></body></html>
+          MKEOF
+          python3 - <<'PYEOF'
+          import json
+          p="android/app/src/main/assets/capacitor.config.json"
+          c=json.load(open(p))
+          c.setdefault("server",{})["errorPath"]="offline.html"
+          json.dump(c,open(p,"w"),indent=2)
+          PYEOF
       - name: Fabriquer l'APK
         working-directory: android
         run: |
