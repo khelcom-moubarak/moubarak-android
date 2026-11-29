@@ -1056,6 +1056,225 @@ jobs:
           c.setdefault("server",{})["errorPath"]="offline.html"
           json.dump(c,open(p,"w"),indent=2)
           PYEOF
+ # ---------- dossiers de la galerie (Status, Vidéos téléchargées) ----------
+      - name: Dossiers de la galerie (module MoubarakMedia)
+        run: |
+          D=android/app/src/main/java/com/khelcom/moubarak
+          if grep -rq 'name = "MoubarakMedia"' android/app/src/main/java; then
+            echo "MoubarakMedia deja present : rien a faire"
+          else
+          cat > $D/MoubarakMediaPlugin.java <<'MKEOF'
+          package com.khelcom.moubarak;
+
+          import android.Manifest;
+          import android.content.ContentResolver;
+          import android.content.ContentValues;
+          import android.media.MediaScannerConnection;
+          import android.net.Uri;
+          import android.os.Build;
+          import android.os.Environment;
+          import android.provider.MediaStore;
+          import android.util.Base64;
+
+          import com.getcapacitor.JSObject;
+          import com.getcapacitor.PermissionState;
+          import com.getcapacitor.Plugin;
+          import com.getcapacitor.PluginCall;
+          import com.getcapacitor.PluginMethod;
+          import com.getcapacitor.annotation.CapacitorPlugin;
+          import com.getcapacitor.annotation.Permission;
+          import com.getcapacitor.annotation.PermissionCallback;
+
+          import java.io.File;
+          import java.io.FileOutputStream;
+          import java.io.OutputStream;
+          import java.util.HashMap;
+          import java.util.Map;
+          import java.util.UUID;
+
+          @CapacitorPlugin(
+              name = "MoubarakMedia",
+              permissions = {
+                  @Permission(alias = "storage", strings = { Manifest.permission.WRITE_EXTERNAL_STORAGE })
+              }
+          )
+          public class MoubarakMediaPlugin extends Plugin {
+
+              private static class Sink {
+                  OutputStream os;
+                  Uri uri;
+                  File file;
+              }
+
+              private final Map<String, Sink> sinks = new HashMap<>();
+
+              private static String dirName(String f) {
+                  if ("status".equals(f)) return "Moubarak Status";
+                  if ("downloaded".equals(f)) return "Moubarak Videos telechargees";
+                  if ("videos".equals(f)) return "Moubarak Videos";
+                  return "Moubarak Images";
+              }
+
+              private static String baseDir(boolean img, boolean vid) {
+                  if (img) return Environment.DIRECTORY_PICTURES;
+                  if (vid) return Environment.DIRECTORY_MOVIES;
+                  return Environment.DIRECTORY_DOCUMENTS;
+              }
+
+              private static String safe(String n) {
+                  if (n == null || n.trim().isEmpty()) n = "Moubarak_fichier";
+                  return n.replaceAll("[\\\\/:*?\"<>|]", "_");
+              }
+
+              @PluginMethod
+              public void begin(PluginCall call) {
+                  if (Build.VERSION.SDK_INT < 29 && getPermissionState("storage") != PermissionState.GRANTED) {
+                      requestPermissionForAlias("storage", call, "storagePerm");
+                      return;
+                  }
+                  doBegin(call);
+              }
+
+              @PermissionCallback
+              private void storagePerm(PluginCall call) {
+                  if (getPermissionState("storage") == PermissionState.GRANTED) {
+                      doBegin(call);
+                  } else {
+                      call.reject("storage_permission_denied");
+                  }
+              }
+
+              private void doBegin(PluginCall call) {
+                  try {
+                      String name = safe(call.getString("name", "Moubarak_fichier"));
+                      String mime = call.getString("mime", "application/octet-stream");
+                      if (mime == null) mime = "application/octet-stream";
+                      String dir = dirName(call.getString("folder", "images"));
+                      boolean img = mime.startsWith("image/");
+                      boolean vid = mime.startsWith("video/");
+
+                      Sink s = new Sink();
+                      ContentResolver cr = getContext().getContentResolver();
+
+                      if (Build.VERSION.SDK_INT >= 29) {
+                          ContentValues v = new ContentValues();
+                          v.put(MediaStore.MediaColumns.DISPLAY_NAME, name);
+                          v.put(MediaStore.MediaColumns.MIME_TYPE, mime);
+                          v.put(MediaStore.MediaColumns.RELATIVE_PATH, baseDir(img, vid) + "/" + dir);
+                          v.put(MediaStore.MediaColumns.IS_PENDING, 1);
+                          Uri coll;
+                          if (img) {
+                              coll = MediaStore.Images.Media.EXTERNAL_CONTENT_URI;
+                          } else if (vid) {
+                              coll = MediaStore.Video.Media.EXTERNAL_CONTENT_URI;
+                          } else {
+                              coll = MediaStore.Files.getContentUri("external");
+                          }
+                          Uri uri = cr.insert(coll, v);
+                          if (uri == null) {
+                              call.reject("insert_failed");
+                              return;
+                          }
+                          s.uri = uri;
+                          s.os = cr.openOutputStream(uri);
+                      } else {
+                          File root = Environment.getExternalStoragePublicDirectory(baseDir(img, vid));
+                          File d = new File(root, dir);
+                          d.mkdirs();
+                          File f = new File(d, name);
+                          if (f.exists()) {
+                              int dot = name.lastIndexOf('.');
+                              String base = dot > 0 ? name.substring(0, dot) : name;
+                              String ext = dot > 0 ? name.substring(dot) : "";
+                              f = new File(d, base + "_" + System.currentTimeMillis() + ext);
+                          }
+                          s.file = f;
+                          s.os = new FileOutputStream(f);
+                      }
+
+                      if (s.os == null) {
+                          call.reject("open_failed");
+                          return;
+                      }
+                      String id = UUID.randomUUID().toString();
+                      sinks.put(id, s);
+                      JSObject r = new JSObject();
+                      r.put("id", id);
+                      call.resolve(r);
+                  } catch (Exception e) {
+                      call.reject("begin_failed: " + e.getMessage());
+                  }
+              }
+
+              @PluginMethod
+              public void append(PluginCall call) {
+                  String id = call.getString("id");
+                  Sink s = id == null ? null : sinks.get(id);
+                  if (s == null) {
+                      call.reject("no_id");
+                      return;
+                  }
+                  try {
+                      byte[] b = Base64.decode(call.getString("data", ""), Base64.DEFAULT);
+                      s.os.write(b);
+                      call.resolve();
+                  } catch (Exception e) {
+                      discard(id);
+                      call.reject("append_failed: " + e.getMessage());
+                  }
+              }
+
+              @PluginMethod
+              public void finish(PluginCall call) {
+                  String id = call.getString("id");
+                  Sink s = id == null ? null : sinks.remove(id);
+                  if (s == null) {
+                      call.reject("no_id");
+                      return;
+                  }
+                  try {
+                      s.os.flush();
+                      s.os.close();
+                      if (s.uri != null) {
+                          ContentValues v = new ContentValues();
+                          v.put(MediaStore.MediaColumns.IS_PENDING, 0);
+                          getContext().getContentResolver().update(s.uri, v, null, null);
+                      } else if (s.file != null) {
+                          MediaScannerConnection.scanFile(getContext(), new String[] { s.file.getAbsolutePath() }, null, null);
+                      }
+                      call.resolve();
+                  } catch (Exception e) {
+                      call.reject("finish_failed: " + e.getMessage());
+                  }
+              }
+
+              @PluginMethod
+              public void abort(PluginCall call) {
+                  discard(call.getString("id"));
+                  call.resolve();
+              }
+
+              @PluginMethod
+              public void createFolders(PluginCall call) {
+                  call.resolve();
+              }
+
+              private void discard(String id) {
+                  if (id == null) return;
+                  Sink s = sinks.remove(id);
+                  if (s == null) return;
+                  try { s.os.close(); } catch (Exception ignored) {}
+                  try {
+                      if (s.uri != null) getContext().getContentResolver().delete(s.uri, null, null);
+                      else if (s.file != null) s.file.delete();
+                  } catch (Exception ignored) {}
+              }
+          }
+          MKEOF
+          sed -i 's#super.onCreate(savedInstanceState);#registerPlugin(MoubarakMediaPlugin.class);\n    super.onCreate(savedInstanceState);#' $D/MainActivity.java
+          fi
+
+
       - name: Fabriquer l'APK
         working-directory: android
         run: |
