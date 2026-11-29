@@ -1028,4 +1028,41 @@ jobs:
         with:
           tag_name: apk-${{ github.run_number }}
           name: Moubarak APK ${{ github.run_number }}
-          files: android/**/*.apk
+          files: android/**/*.apk # ---------- AAB pour le Play Store ----------
+      - name: Fabriquer l'AAB (Play Store)
+        continue-on-error: true
+        working-directory: android
+        env:
+          MK_KEY_PASS: ${{ secrets.MK_KEY_PASS }}
+        run: |
+          if [ ! -f app/moubarak.keystore ]; then echo "Pas de cle de signature : AAB impossible"; exit 1; fi
+          sed -i 's/compileSdkVersion = 35/compileSdkVersion = 36/; s/targetSdkVersion = 35/targetSdkVersion = 36/' variables.gradle
+          sed -i "s/versionCode 1\b/versionCode ${{ github.run_number }}/" app/build.gradle
+          cat >> app/build.gradle <<MKEOF
+
+          android {
+              signingConfigs {
+                  release {
+                      storeFile file("moubarak.keystore")
+                      storePassword "$MK_KEY_PASS"
+                      keyAlias "moubarak"
+                      keyPassword "$MK_KEY_PASS"
+                      storeType "pkcs12"
+                  }
+              }
+              buildTypes {
+                  release {
+                      signingConfig signingConfigs.release
+                  }
+              }
+          }
+          MKEOF
+          chmod +x gradlew
+          ./gradlew bundleRelease --no-daemon -Pandroid.suppressUnsupportedCompileSdk=36
+
+      - name: Publier l'AAB
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: apk-${{ github.run_number }}
+          name: Moubarak APK ${{ github.run_number }}
+          files: android/app/build/outputs/bundle/release/*.aab
