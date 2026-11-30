@@ -1275,7 +1275,29 @@ jobs:
           fi
 
 
-      - name: Fabriquer l'APK
+            - name: Icône de notification verte
+        run: |
+          curl -fsSL https://khm.khelcom-moubarak.workers.dev/badge-96.png -o badge.png
+          pip install pillow
+          python3 - <<'PY'
+          from PIL import Image
+          import os
+          COULEUR = "#1FA45B"
+          res = "android/app/src/main/res/"
+          b = Image.open("badge.png").convert("RGBA")
+          for d, s in {"mdpi": 24, "hdpi": 36, "xhdpi": 48, "xxhdpi": 72, "xxxhdpi": 96}.items():
+              p = res + "drawable-" + d
+              os.makedirs(p, exist_ok=True)
+              b.resize((s, s), Image.LANCZOS).save(p + "/ic_stat_icon.png")
+          open(res + "values/moubarak_notif_color.xml", "w").write('<?xml version="1.0" encoding="utf-8"?>\n<resources>\n    <color name="moubarak_notif">' + COULEUR + '</color>\n</resources>\n')
+          m = "android/app/src/main/AndroidManifest.xml"
+          t = open(m, encoding="utf-8").read()
+          meta = '    <meta-data android:name="com.google.firebase.messaging.default_notification_icon" android:resource="@drawable/ic_stat_icon" />\n    <meta-data android:name="com.google.firebase.messaging.default_notification_color" android:resource="@color/moubarak_notif" />\n'
+          if "default_notification_color" not in t:
+              t = t.replace("</application>", meta + "</application>")
+          open(m, "w", encoding="utf-8").write(t)
+          PY
+          - name: Fabriquer l'APK
         working-directory: android
         run: |
           chmod +x gradlew
