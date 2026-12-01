@@ -1275,7 +1275,7 @@ jobs:
           fi
 
 
-            - name: Icône de notification verte
+      - name: Icône de notification verte
         run: |
           curl -fsSL https://khm.khelcom-moubarak.workers.dev/badge-96.png -o badge.png
           pip install pillow
@@ -1297,7 +1297,7 @@ jobs:
               t = t.replace("</application>", meta + "</application>")
           open(m, "w", encoding="utf-8").write(t)
           PY
-          - name: Fabriquer l'APK
+      - name: Fabriquer l'APK
         working-directory: android
         run: |
           chmod +x gradlew
